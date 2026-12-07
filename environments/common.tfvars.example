@@ -1,0 +1,13 @@
+# Copy to environments/common.tfvars (git-ignored). Shared by dev, test and prod.
+landing_zone_state_bucket = "<landing-zone-state-bucket>"
+landing_zone_state_region = "<landing-zone-state-bucket-region>"
+
+primary_region = "af-south-1"
+dr_region      = "eu-west-1"
+owner          = "<owner>"
+cost_center    = "<cost-center>"
+
+# Shared application settings (override per environment in terraform.tfvars if needed)
+currency_code           = "KES"
+max_products            = 500
+movement_retention_days = 730

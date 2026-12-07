@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (git-ignored). Shared values live in ../common.tfvars.
+environment               = "prod"
+landing_zone_state_key    = "landing-zone/prod/terraform.tfstate" # this environment's Landing Zone state
+require_cmk               = true # fail the plan unless the Landing Zone provides customer-managed keys
+az_count                  = 2
+app_hostname_prefix       = "inventory"
+alb_deletion_protection   = true
+table_deletion_protection = true
+cognito_deletion_protection = true
+initial_desired_count     = 0
+log_retention_days        = 90
+web_min_count             = 2
+web_max_count             = 4
+alert_emails              = ["owner@example.com"] # replace in the git-ignored terraform.tfvars
+movement_retention_days   = 1095

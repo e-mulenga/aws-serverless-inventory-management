@@ -1,0 +1,48 @@
+name: deploy
+# Reusable: roll one commit's web image out to one environment. The GitHub environment named in
+# `environment` holds the approval rule and the AWS_DEPLOY_ROLE_ARN variable.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - run: pip install boto3
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: af-south-1
+
+      - name: Deploy the web service (automatic rollback on a failed rollout)
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          IMAGE_REPO: ${{ vars.ECR_REPOSITORY_URL }}
+          SHA: ${{ github.sha }}
+        run: |
+          : "${IMAGE_REPO:?Missing ECR_REPOSITORY_URL variable}"
+          python3 scripts/deploy_service.py \
+            --cluster "inventory-${ENVIRONMENT}" \
+            --service "inventory-${ENVIRONMENT}-web" \
+            --container web \
+            --image "${IMAGE_REPO}:web-${SHA}" \
+            --desired-count 1 \
+            --region af-south-1

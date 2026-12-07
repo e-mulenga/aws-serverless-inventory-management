@@ -1,0 +1,5 @@
+# Copy to backend.hcl (git-ignored). Use the Landing Zone's Terraform state bucket.
+bucket       = "<landing-zone-state-bucket>"
+region       = "<landing-zone-state-bucket-region>"
+use_lockfile = true
+encrypt      = true

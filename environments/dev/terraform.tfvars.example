@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored). Shared values live in ../common.tfvars.
+environment            = "dev"
+landing_zone_state_key = "landing-zone/dev/terraform.tfstate" # this environment's Landing Zone state
+require_cmk            = false # AWS-managed keys in dev
+az_count               = 1
+app_hostname_prefix    = "inventory-dev" # must sit under the Landing Zone domain and be covered by its certificate
+initial_desired_count  = 0 # the first pipeline run starts the web service
+alert_emails          = ["owner@example.com"] # replace in the git-ignored terraform.tfvars; each address confirms a subscription e-mail

@@ -1,0 +1,76 @@
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  iac:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aquasecurity/tfsec-action@v1.0.3
+        with:
+          working_directory: .
+
+      - uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: .
+          framework: terraform
+          skip_path: .terraform,backups,.build
+          quiet: true
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: pip install bandit pip-audit
+
+      - name: Audit Python dependencies
+        run: |
+          reqs=""
+          [ -f backend/requirements.txt ] && reqs="$reqs -r backend/requirements.txt"
+          [ -f frontend/requirements.txt ] && reqs="$reqs -r frontend/requirements.txt"
+          if [ -n "$reqs" ]; then
+            pip-audit $reqs
+          fi
+
+      - name: Run Bandit static analysis
+        run: |
+          targets=""
+          [ -d backend ] && targets="$targets backend"
+          [ -d frontend ] && targets="$targets frontend"
+          [ -d scripts ] && targets="$targets scripts"
+          if [ -n "$targets" ]; then
+            bandit -r $targets -ll -x backend/tests,frontend/tests
+          fi
+
+  filesystem:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          skip-dirs: .terraform,backups,.build
+          severity: HIGH,CRITICAL
+          exit-code: "1"

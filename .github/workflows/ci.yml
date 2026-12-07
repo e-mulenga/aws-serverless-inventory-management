@@ -1,0 +1,72 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.13"
+          terraform_wrapper: false
+
+      - run: terraform fmt -check -recursive
+
+      - name: Validate (no backend, no credentials)
+        run: |
+          mkdir -p .build/lambda
+          terraform init -backend=false -input=false
+          terraform validate
+
+  python:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Python test/dev dependencies
+        run: |
+          if [ -f backend/requirements-dev.txt ]; then
+            pip install -r backend/requirements-dev.txt
+          elif [ -f backend/requirements.txt ]; then
+            pip install -r backend/requirements.txt
+          fi
+          if [ -f frontend/requirements.txt ]; then
+            pip install -r frontend/requirements.txt
+          fi
+
+      - name: Run unit tests
+        run: |
+          if [ -d tests ]; then
+            python3 -I -m unittest discover -s tests -v
+          fi
+          if [ -d backend/tests ]; then
+            (cd backend && python3 -I -m unittest discover -s tests -v)
+          fi
+          if [ -d frontend/tests ]; then
+            (cd frontend && python3 -I -m unittest discover -s tests -v)
+          fi
+
+      - name: Function package builds
+        run: |
+          if [ -f scripts/build_lambda.sh ]; then
+            bash scripts/build_lambda.sh
+          fi
+
+      - name: Syntax-check shell scripts
+        run: |
+          for f in scripts/*.sh; do
+            [ -e "$f" ] && bash -n "$f"
+          done

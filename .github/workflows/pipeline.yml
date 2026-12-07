@@ -1,0 +1,123 @@
+name: pipeline
+# Web image only: the functions are packaged and deployed by Terraform (scripts/tf.sh).
+# Test and scan on every pull request. On main: build, push to the shared ECR repository, then
+# deploy dev -> test -> prod through GitHub environments (approvals are configured there).
+on:
+  pull_request:
+    paths:
+      - "frontend/**"
+      - "scripts/deploy_service.py"
+      - ".github/workflows/pipeline.yml"
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "scripts/deploy_service.py"
+      - ".github/workflows/pipeline.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: af-south-1
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install frontend dependencies
+        run: |
+          if [ -f frontend/requirements.txt ]; then
+            pip install -r frontend/requirements.txt
+          fi
+
+      - name: Unit tests
+        run: |
+          if [ -d frontend/tests ]; then
+            (cd frontend && python3 -I -m unittest discover -s tests -v)
+          fi
+
+      - name: Static security scan
+        run: |
+          pip install bandit
+          if [ -d frontend ]; then
+            bandit -q -r frontend -ll -x frontend/tests
+          fi
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t web:${{ github.sha }} frontend
+
+      - name: Scan image (fixable HIGH and CRITICAL fail the build)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: web:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Assume the CI role (OIDC, main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_CI_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push web-<sha>
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          : "${{ vars.ECR_REPOSITORY_URL:?Missing ECR_REPOSITORY_URL variable}"
+          target="${{ vars.ECR_REPOSITORY_URL }}:web-${{ github.sha }}"
+          docker tag "web:${{ github.sha }}" "$target"
+          docker push "$target"
+
+  deploy-dev:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: dev
+    permissions:
+      contents: read
+      id-token: write
+
+  deploy-test:
+    needs: deploy-dev
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: test
+    permissions:
+      contents: read
+      id-token: write
+
+  deploy-prod:
+    needs: deploy-test
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: prod
+    permissions:
+      contents: read
+      id-token: write
