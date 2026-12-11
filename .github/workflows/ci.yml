@@ -12,15 +12,12 @@ jobs:
   terraform:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
         with:
-          terraform_version: "~> 1.13"
+          terraform_version: "1.15.x"
           terraform_wrapper: false
-
       - run: terraform fmt -check -recursive
-
       - name: Validate (no backend, no credentials)
         run: |
           mkdir -p .build/lambda
@@ -30,43 +27,18 @@ jobs:
   python:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Install Python test/dev dependencies
-        run: |
-          if [ -f backend/requirements-dev.txt ]; then
-            pip install -r backend/requirements-dev.txt
-          elif [ -f backend/requirements.txt ]; then
-            pip install -r backend/requirements.txt
-          fi
-          if [ -f frontend/requirements.txt ]; then
-            pip install -r frontend/requirements.txt
-          fi
-
-      - name: Run unit tests
-        run: |
-          if [ -d tests ]; then
-            python3 -I -m unittest discover -s tests -v
-          fi
-          if [ -d backend/tests ]; then
-            (cd backend && python3 -I -m unittest discover -s tests -v)
-          fi
-          if [ -d frontend/tests ]; then
-            (cd frontend && python3 -I -m unittest discover -s tests -v)
-          fi
-
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - run: pip install -r backend/requirements-dev.txt
+      - run: python3 -I -m unittest discover -s tests -v
+      - run: (cd backend && python3 -I -m unittest discover -s tests -v)
+      - run: (cd frontend && python3 -I -m unittest discover -s tests -v)
       - name: Function package builds
+        run: bash scripts/build_lambda.sh
+      - name: Check shell scripts
         run: |
-          if [ -f scripts/build_lambda.sh ]; then
-            bash scripts/build_lambda.sh
-          fi
-
-      - name: Syntax-check shell scripts
-        run: |
+          shopt -s nullglob
           for f in scripts/*.sh; do
-            [ -e "$f" ] && bash -n "$f"
+            bash -n "$f"
           done

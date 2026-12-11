@@ -1,19 +1,14 @@
 name: pipeline
+
 # Web image only: the functions are packaged and deployed by Terraform (scripts/tf.sh).
 # Test and scan on every pull request. On main: build, push to the shared ECR repository, then
 # deploy dev -> test -> prod through GitHub environments (approvals are configured there).
 on:
   pull_request:
-    paths:
-      - "frontend/**"
-      - "scripts/deploy_service.py"
-      - ".github/workflows/pipeline.yml"
+    paths: ["frontend/**", "scripts/deploy_service.py", ".github/workflows/pipeline.yml"]
   push:
     branches: [main]
-    paths:
-      - "frontend/**"
-      - "scripts/deploy_service.py"
-      - ".github/workflows/pipeline.yml"
+    paths: ["frontend/**", "scripts/deploy_service.py", ".github/workflows/pipeline.yml"]
   workflow_dispatch:
 
 permissions:
@@ -30,30 +25,15 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Install frontend dependencies
-        run: |
-          if [ -f frontend/requirements.txt ]; then
-            pip install -r frontend/requirements.txt
-          fi
-
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - run: pip install -r frontend/requirements.txt
       - name: Unit tests
-        run: |
-          if [ -d frontend/tests ]; then
-            (cd frontend && python3 -I -m unittest discover -s tests -v)
-          fi
-
+        working-directory: frontend
+        run: python3 -I -m unittest discover -s tests -v
       - name: Static security scan
-        run: |
-          pip install bandit
-          if [ -d frontend ]; then
-            bandit -q -r frontend -ll -x frontend/tests
-          fi
+        run: pip install bandit && bandit -q -r frontend -ll -x frontend/tests
 
   build:
     needs: test
@@ -62,62 +42,55 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@v7
       - name: Build image
         run: docker build -t web:${{ github.sha }} frontend
-
       - name: Scan image (fixable HIGH and CRITICAL fail the build)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: web:${{ github.sha }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
-
       - name: Assume the CI role (OIDC, main only)
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: aws-actions/configure-aws-credentials@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AWS_CI_ROLE_ARN != '' && vars.ECR_REPOSITORY_URL != ''
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_CI_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-
       - name: Log in to ECR
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AWS_CI_ROLE_ARN != '' && vars.ECR_REPOSITORY_URL != ''
         uses: aws-actions/amazon-ecr-login@v2
-
-      - name: Push web-<sha>
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      - name: Push <service>-<sha>
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AWS_CI_ROLE_ARN != '' && vars.ECR_REPOSITORY_URL != ''
         run: |
-          : "${{ vars.ECR_REPOSITORY_URL:?Missing ECR_REPOSITORY_URL variable}"
           target="${{ vars.ECR_REPOSITORY_URL }}:web-${{ github.sha }}"
           docker tag "web:${{ github.sha }}" "$target"
           docker push "$target"
 
   deploy-dev:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AWS_CI_ROLE_ARN != '' && vars.ECR_REPOSITORY_URL != ''
     needs: build
     uses: ./.github/workflows/deploy.yml
-    with:
-      environment: dev
+    with: { environment: dev }
     permissions:
       contents: read
       id-token: write
 
   deploy-test:
+    if: vars.AWS_CI_ROLE_ARN != '' && vars.ECR_REPOSITORY_URL != ''
     needs: deploy-dev
     uses: ./.github/workflows/deploy.yml
-    with:
-      environment: test
+    with: { environment: test }
     permissions:
       contents: read
       id-token: write
 
   deploy-prod:
+    if: vars.AWS_CI_ROLE_ARN != '' && vars.ECR_REPOSITORY_URL != ''
     needs: deploy-test
     uses: ./.github/workflows/deploy.yml
-    with:
-      environment: prod
+    with: { environment: prod }
     permissions:
       contents: read
       id-token: write
